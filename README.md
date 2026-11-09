@@ -125,3 +125,7 @@ Layer 2 dependency-free.
 - **Layer 3** — game/simulation packages that consume Architecture, optionally supplying an `ICommandQueue` to drive deterministic tick-based command execution.
 
 Each layer is an independent UPM package with empty `dependencies` so they can version and ship separately.
+
+## Package boundary validation
+
+Run `python3 Tools~/validate_package.py`. `package-policy.json` records allowed runtime assemblies, pure-core boundaries, declared dependencies and consumer-installed SDK dependencies. CI rejects unexpected references or missing Unity metadata. The existing runtime API is unchanged.
