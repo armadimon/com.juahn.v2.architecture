@@ -27,3 +27,5 @@ node_modules/
 !Tools~/compile-check/Runtime.csproj
 
 [Bb]in/
+
+!Tests~/dotnet/Tests.csproj

@@ -93,24 +93,52 @@ public class CountController : IController
 
 ## Layer 3 integration seam
 
-By default `SendCommand(voidCommand)` executes immediately. Games that run a deterministic
-simulation / rollback loop can defer execution by implementing `ICommandQueue` and injecting it:
+A view can take a `ControllerFacade` when it only needs void commands, queries, and
+event subscriptions. Construct it once in the composition root with
+`new ControllerFacade(GameArchitecture.Interface)`. Use `SendCommand(new IncreaseCountCommand())`
+to request a change, `SendQuery(new GetCountQuery())` to read the current value, and keep
+the handle returned by `RegisterEvent<T>()` to unsubscribe. Return values or immutable
+snapshots from view queries. When a queue is configured, a query before the tick still
+sees the previous value. Result-returning commands on `IArchitecture` execute immediately.
+
+By default `SendCommand(voidCommand)` executes immediately. If your game also uses
+`com.juahn.v2.sim`, the following adapter can live in the game's assembly. It uses
+the simulation's existing queue, so UI requests and native sim commands share their FIFO order.
 
 ```csharp
-public class SimCommandQueue : ICommandQueue
+using A = Juahn.V2.Architecture;
+using S = Juahn.V2.Sim;
+
+sealed class SimCommandQueue : A.ICommandQueue
 {
-    private readonly Queue<ICommand> mPending = new Queue<ICommand>();
-    public void Enqueue(ICommand command) => mPending.Enqueue(command);
-
-    // Called by the game on each simulation tick.
-    public void FlushTick()
+    private sealed class Pending : S.ICommand
     {
-        while (mPending.Count > 0) mPending.Dequeue().Execute();
+        public readonly A.ICommand Command;
+        public Pending(A.ICommand command) => Command = command;
     }
-}
 
-// wiring
-((GameArchitecture)GameArchitecture.Interface).SetCommandQueue(myQueue);
+    private readonly S.GameState state;
+
+    public SimCommandQueue(S.GameState state, S.CommandRouter router)
+    {
+        this.state = state;
+        router.Register<Pending>(pending => pending.Command.Execute());
+    }
+
+    public void Enqueue(A.ICommand command) => state.Enqueue(new Pending(command));
+}
+```
+
+Wire one adapter when composing the session and pass only `view` to the UI:
+
+```csharp
+var state = new S.GameState();
+var router = new S.CommandRouter();
+var sim = new S.GameSim(state, router, errorLog: System.Console.Error.WriteLine);
+var architecture = (GameArchitecture)GameArchitecture.Interface;
+architecture.SetCommandQueue(new SimCommandQueue(state, router));
+var view = new A.ControllerFacade(architecture);
+// The game loop calls sim.Advance(ticks).
 ```
 
 When a queue is set, void `ICommand`s are enqueued (already architecture-injected) instead of
