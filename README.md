@@ -91,6 +91,10 @@ public class CountController : IController
 }
 ```
 
+## Startup recovery
+
+If root, patch, model or system initialization fails, the architecture invokes its cleanup hook and deinitializes attempted components in reverse startup order. A component’s cleanup hook must tolerate partial initialization. The next access to `Interface` creates a fresh root. When cleanup also fails, an `AggregateException` includes the original startup exception first.
+
 ## Layer 3 integration seam
 
 A view can take a `ControllerFacade` when it only needs void commands, queries, and

@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 
 namespace Juahn.V2.Architecture
@@ -21,51 +22,78 @@ namespace Juahn.V2.Architecture
 
         protected static T mArchitecture;
 
-        public static IArchitecture Interface
+        private static readonly object LifecycleGate = new object();
+
+        public static IArchitecture Interface => GetOrInitialize();
+
+        public static void InitArchitecture() => GetOrInitialize();
+
+        private static T GetOrInitialize()
         {
-            get
+            lock (LifecycleGate)
             {
-                if (mArchitecture == null) InitArchitecture();
-                return mArchitecture;
+                if (mArchitecture != null) return mArchitecture;
+
+                var root = new T();
+                // Init hooks may resolve their own architecture on the initializing thread.
+                mArchitecture = root;
+                var started = new List<ICanInit>();
+                try
+                {
+                    root.Init();
+                    OnRegisterPatch?.Invoke(root);
+                    foreach (var model in root.mContainer.GetInstancesByType<IModel>())
+                        InitializePart(model, started);
+                    foreach (var system in root.mContainer.GetInstancesByType<ISystem>())
+                        InitializePart(system, started);
+                    root.mInited = true;
+                    return root;
+                }
+                catch (Exception startupError)
+                {
+                    var errors = new List<Exception> { startupError };
+                    try { root.OnDeinit(); }
+                    catch (Exception error) { errors.Add(error); }
+                    for (int i = started.Count - 1; i >= 0; i--)
+                    {
+                        var part = started[i];
+                        try { part.Deinit(); }
+                        catch (Exception error) { errors.Add(error); }
+                        try { part.Initialized = false; }
+                        catch (Exception error) { errors.Add(error); }
+                    }
+                    root.mContainer.Clear();
+                    mArchitecture = null;
+                    if (errors.Count > 1) throw new AggregateException(errors);
+                    throw;
+                }
             }
         }
 
-        public static void InitArchitecture()
+        private static void InitializePart(ICanInit part, List<ICanInit> started)
         {
-            if (mArchitecture == null)
-            {
-                mArchitecture = new T();
-                mArchitecture.Init();
-
-                OnRegisterPatch?.Invoke(mArchitecture);
-
-                foreach (var model in mArchitecture.mContainer.GetInstancesByType<IModel>()
-                             .Where(m => !m.Initialized))
-                {
-                    model.Init();
-                    model.Initialized = true;
-                }
-
-                foreach (var system in mArchitecture.mContainer.GetInstancesByType<ISystem>()
-                             .Where(m => !m.Initialized))
-                {
-                    system.Init();
-                    system.Initialized = true;
-                }
-
-                mArchitecture.mInited = true;
-            }
+            if (part.Initialized) return;
+            started.Add(part);
+            part.Init();
+            part.Initialized = true;
         }
 
         protected abstract void Init();
 
         public void Deinit()
         {
-            OnDeinit();
-            foreach (var system in mContainer.GetInstancesByType<ISystem>().Where(s => s.Initialized)) system.Deinit();
-            foreach (var model in mContainer.GetInstancesByType<IModel>().Where(m => m.Initialized)) model.Deinit();
-            mContainer.Clear();
-            mArchitecture = null;
+            lock (LifecycleGate)
+            {
+                if (!ReferenceEquals(this, mArchitecture)) return;
+                OnDeinit();
+                foreach (var system in mContainer.GetInstancesByType<ISystem>().Where(s => s.Initialized))
+                    system.Deinit();
+                foreach (var model in mContainer.GetInstancesByType<IModel>().Where(m => m.Initialized))
+                    model.Deinit();
+                mContainer.Clear();
+                mInited = false;
+                mArchitecture = null;
+            }
         }
 
         protected virtual void OnDeinit()
